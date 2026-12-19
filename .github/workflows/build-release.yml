@@ -44,9 +44,9 @@ jobs:
           VERSION="${GITHUB_REF_NAME#v}"
           ARTIFACT="$NAME-$VERSION.tar.gz"
 
-          git archive --format=tar HEAD \
-            --exclude=zwex.json \
-            --exclude=.github \
+          git archive --format=tar HEAD -- . \
+            ':(exclude)zwex.json' \
+            ':(exclude).github' \
             | gzip -n > "/tmp/$ARTIFACT"
 
           HASH="$(sha256sum "/tmp/$ARTIFACT" | awk '{print $1}')"
