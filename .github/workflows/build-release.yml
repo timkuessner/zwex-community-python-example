@@ -19,8 +19,8 @@ defaults:
 env:
   TOOL_NAME: community-python-example
   TOOL_DESCRIPTION: "Count lines, words, and characters in UTF-8 text files."
-  POST_INSTALL_HOOK: "scripts/post_install.py"
-  PRE_REMOVE_HOOK: "scripts/pre_remove.py"
+  POST_INSTALL_HOOK: "src/post_install.py"
+  PRE_REMOVE_HOOK: "src/pre_remove.py"
 
 jobs:
   package:
