@@ -1,0 +1,166 @@
+name: Build release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  TOOL_NAME: community-python-example
+  TOOL_DESCRIPTION: "Count lines, words, and characters in UTF-8 text files."
+  POST_INSTALL_HOOK: "scripts/post_install.py"
+  PRE_REMOVE_HOOK: "scripts/pre_remove.py"
+
+jobs:
+  package:
+    name: Publish zwex.json and release
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Check versions and required files
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+
+          VERSION="${GITHUB_REF_NAME#v}"
+
+          if [[ ! -f zwex.json ]]; then
+            echo "zwex.json is missing in the repo - commit it first (schema 1, version $VERSION)"
+            exit 1
+          fi
+
+          MANIFEST_VERSION="$(jq -r '.version // empty' zwex.json)"
+          if [[ "$VERSION" != "$MANIFEST_VERSION" ]]; then
+            echo "tag v$VERSION but zwex.json says '$MANIFEST_VERSION' - bump zwex.json and src/main.py VERSION first"
+            exit 1
+          fi
+
+          if ! grep -qF "VERSION = \"$VERSION\"" src/main.py; then
+            echo "src/main.py VERSION does not match $VERSION"
+            exit 1
+          fi
+
+          git fetch --quiet origin "$DEFAULT_BRANCH"
+          if ! git merge-base --is-ancestor "origin/$DEFAULT_BRANCH" HEAD; then
+            echo "$DEFAULT_BRANCH has commits that are not in tag $GITHUB_REF_NAME."
+            echo "Tag the latest $DEFAULT_BRANCH commit (or merge first) and try again."
+            exit 1
+          fi
+
+          for hook in "$POST_INSTALL_HOOK" "$PRE_REMOVE_HOOK"; do
+            if [[ -n "$hook" && ! -f "$hook" ]]; then
+              echo "hook script '$hook' (from the workflow env) does not exist in the repo"
+              exit 1
+            fi
+          done
+
+          ENTRYPOINT="$(jq -r '.entrypoint.path // empty' zwex.json)"
+          if [[ -z "$ENTRYPOINT" ]]; then
+            echo "zwex.json has no entrypoint.path"
+            exit 1
+          fi
+
+          mapfile -t REFERENCED < <(jq -r '
+            [.entrypoint.path, (.dependencies.requirements // empty)]
+            | flatten | .[] | select(. != null and . != "")' zwex.json)
+          for file in "${REFERENCED[@]}"; do
+            if [[ ! -f "$file" ]]; then
+              echo "zwex.json references missing file: $file"
+              exit 1
+            fi
+          done
+
+      - name: Update zwex.json (hooks from env, artifact hash)
+        run: |
+          set -euo pipefail
+
+          VERSION="${GITHUB_REF_NAME#v}"
+          ARTIFACT="$TOOL_NAME-$VERSION.tar.gz"
+
+          jq --arg post "$POST_INSTALL_HOOK" --arg pre "$PRE_REMOVE_HOOK" '
+            (if $post != "" then .hooks.post_install = {script: $post} else del(.hooks.post_install) end)
+            | (if $pre != "" then .hooks.pre_remove = {script: $pre} else del(.hooks.pre_remove) end)
+            | if (.hooks // {}) == {} then del(.hooks) else . end
+          ' zwex.json > zwex.json.tmp
+          mv zwex.json.tmp zwex.json
+
+          tar --sort=name --owner=0 --group=0 --numeric-owner \
+              --mtime="$(git log -1 --format=%cI)" \
+              --exclude=./zwex.json \
+              --exclude=./zwex.json.tmp \
+              --exclude=./.github \
+              --exclude=./.git \
+              --exclude=./dist \
+              -cf - . | gzip -n > "/tmp/$ARTIFACT"
+
+          HASH="$(sha256sum "/tmp/$ARTIFACT" | awk '{print $1}')"
+
+          jq --arg file "$ARTIFACT" \
+             --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$ARTIFACT" \
+             --arg hash "$HASH" \
+             '.artifacts.any = {file: $file, url: $url, format: "tar.gz", sha256: $hash}' \
+             zwex.json > zwex.json.tmp
+          mv zwex.json.tmp zwex.json
+
+          echo "--- final zwex.json ---"
+          cat zwex.json
+
+          test "$(jq -r '.artifacts.any.sha256' zwex.json)" = "$HASH"
+
+          mkdir -p dist
+          cp "/tmp/$ARTIFACT" dist/
+
+      - name: Commit zwex.json and move the tag
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+
+          git config user.name "zwex-release-bot"
+          git config user.email "actions@github.com"
+
+          git add zwex.json
+          git commit --allow-empty -m "Update zwex.json for ${GITHUB_REF_NAME}"
+
+          git tag -f "$GITHUB_REF_NAME"
+
+          git push --atomic origin \
+            "HEAD:refs/heads/$DEFAULT_BRANCH" \
+            "+refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+
+      - name: Create GitHub release with the archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release delete "$GITHUB_REF_NAME" --yes
+          fi
+
+          PRERELEASE=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            PRERELEASE=(--prerelease)
+          fi
+
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --verify-tag \
+            "${PRERELEASE[@]}" \
+            --title "Release ${GITHUB_REF_NAME}" \
+            --generate-notes
