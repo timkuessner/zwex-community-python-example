@@ -13,10 +13,18 @@
   },
   "artifacts": {
     "any": {
-      "file": "community-python-example-1.0.0.tar.gz",
-      "url": "https://github.com/timkuessner/zwex-community-python-example/releases/download/v1.0.0/community-python-example-1.0.0.tar.gz",
+      "file": "community-python-example-0.1.1.tar.gz",
+      "url": "https://github.com/timkuessner/zwex-community-python-example/releases/download/v0.1.1/community-python-example-0.1.1.tar.gz",
       "format": "tar.gz",
-      "sha256": ""
+      "sha256": "120a034895ea07fcdac632dcf2f32d8d964b1da1227de068d126fef1ce9e8a0b"
+    }
+  },
+  "hooks": {
+    "post_install": {
+      "script": "src/post_install.py"
+    },
+    "pre_remove": {
+      "script": "src/pre_remove.py"
     }
   }
 }
