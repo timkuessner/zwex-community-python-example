@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "community-python-example",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Count lines, words, and characters in UTF-8 text files.",
   "license": "MIT",
   "entrypoint": {

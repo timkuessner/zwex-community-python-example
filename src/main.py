@@ -9,7 +9,7 @@ from typing import Any
 from tabulate import tabulate
 
 
-VERSION = "0.1.1"
+VERSION = "0.1.2"
 
 
 def inspect_file(path: Path) -> dict[str, Any]:
