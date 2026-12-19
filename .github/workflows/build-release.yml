@@ -44,10 +44,17 @@ jobs:
           VERSION="${GITHUB_REF_NAME#v}"
           ARTIFACT="$NAME-$VERSION.tar.gz"
 
-          git archive --format=tar HEAD -- . \
-            ':(exclude)zwex.json' \
+          rm -rf /tmp/pkg && mkdir -p /tmp/pkg
+          git archive --format=tar HEAD \
+            -- ':(exclude)zwex.json' \
             ':(exclude).github' \
-            | gzip -n > "/tmp/$ARTIFACT"
+            | tar -x -C /tmp/pkg
+
+          cd /tmp/pkg
+          tar --sort=name --owner=0 --group=0 --numeric-owner \
+              -czf "/tmp/$ARTIFACT" $(ls -A)
+          cd "$GITHUB_WORKSPACE"
+          rm -rf /tmp/pkg
 
           HASH="$(sha256sum "/tmp/$ARTIFACT" | awk '{print $1}')"
 
